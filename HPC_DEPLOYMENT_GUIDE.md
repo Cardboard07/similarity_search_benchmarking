@@ -23,7 +23,7 @@ All arrays are allocated contiguously with zero duplicate copies during loading:
 | **Gallery Identity IDs** | $70,000,000 \times 4\text{ bytes}$ (int32) | **0.28 GB** |
 | **LSH Inverted Sorted Keys** | 16 bands $\times 70,000,000 \times 8\text{ bytes}$ (uint64) | **8.96 GB** |
 | **LSH Inverted Sorted Indices** | 16 bands $\times 70,000,000 \times 4\text{ bytes}$ (int32) | **4.48 GB** |
-| **Probabilistic LSH-Band Bloom Filter** | $280\text{M unique keys},\; p = 0.001\; (\sim 14.38\text{ bits/key})$ | **2.01 GB** |
+| **Probabilistic LSH-Band Bloom Filter** | Exact unique keys ($\le 1.12\text{B}$ keys),\; $p = 0.001\; (\sim 14.38\text{ bits/key})$ | **$\le 2.01\text{ GB}$** (~1.05 GB typical) |
 | **OS, Python Runtime & Query Buffers** | Active query candidates, working heap | **~14.50 GB** |
 | **Total In-Memory Working Set** | | **~48.15 GB** |
 
@@ -118,7 +118,7 @@ python scripts/run_exp3_latency_4way.py --num-queries 100 --output reports/laten
   3. `3_prefilter_no_lsh`: Bloom filter only (early exit on non-matches, linear scan on matches).
   4. `4_lsh_no_prefilter`: LSH candidate retrieval without Bloom filter early-rejection gating.
 - **Output Artifact:** `reports/latency_4way_results.json`
-- **Console Output:** Comparative throughput (QPS), speedup multipliers vs. brute force (up to 14×+ speedup on negative queries), and latency percentiles.
+- **Console Output:** Comparative throughput (QPS), speedup multipliers vs. brute force (5,000×+ speedup on negative queries at 4M scale), and latency percentiles.
 
 ---
 

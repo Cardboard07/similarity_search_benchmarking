@@ -97,19 +97,20 @@ class ScaledLSHIndex:
         self.sorted_keys = []
         self.sorted_indices = []
 
-        # Scalable Capacity estimate: unique keys across bands (uncapped for 100M+ scale)
-        est_unique = max(100000, n_samples * self.bands // 4)
-        self.band_bloom_filter = LSHBandBloomFilter(capacity=est_unique, error_rate=self.bloom_fp_rate)
-
         mult = self._fnv_mult
 
-        def _process_band(b: int) -> Tuple[int, np.ndarray, np.ndarray]:
+        def _process_band(b: int) -> Tuple[int, np.ndarray, np.ndarray, int]:
             band_slice = signatures[:, b * rows: (b + 1) * rows]
             keys = ScaledLSHIndex._hash_band_vectorized(band_slice, mult)
             order = np.argsort(keys)
             sorted_k = keys[order]
             sorted_i = (order + start_idx).astype(np.int32)
-            return b, sorted_k, sorted_i
+            n_unique = (
+                1 + int(np.count_nonzero(sorted_k[1:] != sorted_k[:-1]))
+                if len(sorted_k) > 0
+                else 0
+            )
+            return b, sorted_k, sorted_i, n_unique
 
         num_threads = max_workers if max_workers is not None else min(self.bands, os.cpu_count() or 1)
         if num_threads > 1:
@@ -117,16 +118,17 @@ class ScaledLSHIndex:
                 results = list(executor.map(_process_band, range(self.bands)))
             # Maintain deterministic band index ordering
             results.sort(key=lambda x: x[0])
-            for b, sorted_k, sorted_i in results:
-                self.sorted_keys.append(sorted_k)
-                self.sorted_indices.append(sorted_i)
-                self.band_bloom_filter.add_band_keys(b, sorted_k)
         else:
-            for b in range(self.bands):
-                _, sorted_k, sorted_i = _process_band(b)
-                self.sorted_keys.append(sorted_k)
-                self.sorted_indices.append(sorted_i)
-                self.band_bloom_filter.add_band_keys(b, sorted_k)
+            results = [_process_band(b) for b in range(self.bands)]
+
+        # Size the Bloom filter to the exact number of unique (band, key) entries
+        exact_unique = max(10000, sum(n_u for _, _, _, n_u in results))
+        self.band_bloom_filter = LSHBandBloomFilter(capacity=exact_unique, error_rate=self.bloom_fp_rate)
+
+        for b, sorted_k, sorted_i, _ in results:
+            self.sorted_keys.append(sorted_k)
+            self.sorted_indices.append(sorted_i)
+            self.band_bloom_filter.add_band_keys(b, sorted_k, is_sorted=True)
 
         self.num_indexed += n_samples
 

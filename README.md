@@ -90,14 +90,14 @@ guaranteeing exact mathematical equivalence.
 
 ### Stage 3: LSH-Band Bloom Filter Gating
 To eliminate identity metadata leakage while keeping memory footprint minimal, the system employs an authentic **LSH-Band Bloom Filter** (`LSHBandBloomFilter`):
-- **Structure**: Sized for $N$ gallery band keys at target false positive probability $p = 0.01$:
-  $$m = -\frac{N \ln p}{(\ln 2)^2} \approx 9.58 \times N \text{ bits}, \quad k = \frac{m}{N} \ln 2 \approx 7 \text{ hash functions}$$
-  The filter is backed by a dense packed `uint8` NumPy array (~6.8 MB total across all 16 bands at 4M gallery scale, compared to >50 MB for Python hash sets).
-- **Double-Hashing**: Implements the Kirsch-Mitzenmacher optimization to derive $k$ independent hash bit positions from two 32-bit halves of a 64-bit band key:
+- **Structure**: Sized dynamically to the exact number of unique `(band, key)` pairs at target false positive probability $p = 0.001$:
+  $$m = -\frac{N \ln p}{(\ln 2)^2} \approx 14.38 \times N \text{ bits}, \quad k = \frac{m}{N} \ln 2 \approx 10 \text{ hash functions}$$
+  The filter is backed by a dense packed `uint8` NumPy array (**56.04 MB** for 32.7M unique band keys at 4M gallery scale).
+- **Double-Hashing**: Implements the Kirsch-Mitzenmacher optimization to derive $k$ independent hash bit positions from 64-bit integer band keys:
   $$g_i(\text{key}) = (h_1 + i \cdot h_2) \pmod m, \quad i \in \{0, \dots, k-1\}$$
 - **Query Screening**: Given query signature $s_q$, the filter checks if **at least one** band key is present in the gallery's Bloom filter:
   $$\bigvee_{b=0}^{B-1} \text{Bloom}_b.\text{contains}(\text{hash}(\text{band}_b(s_q)))$$
-- If none of the $B$ band hashes match, the query cannot produce any candidate collision in the LSH index and aborts immediately in **$< 0.055\,\text{ms}$**, saving 100% of candidate search and verification compute.
+- If none of the $B$ band hashes match, the query cannot produce any candidate collision in the LSH index and aborts immediately (**0.163 ms** end-to-end on negative queries, saving 100% of candidate search and verification compute).
 
 ### Stage 4: Locality-Sensitive Hashing (LSH) — Sorted-Array Index
 The 64-integer signature is partitioned into $b$ bands of $r$ rows ($b \times r = 64$).
@@ -145,39 +145,39 @@ In standard computer science theory, a Bloom filter has a strictly one-sided err
 > Two impressions of the same finger exhibit variation due to elastic skin distortion, partial prints, and minutiae extraction noise. If the band length $r$ is too large, the two impressions may **fail to share any matching band** ($P(\text{Collision}) = 1 - (1 - s^r)^b \to 0$).
 > Consequently, none of the query's $B$ band hashes exist in the gallery index. The Bloom filter accurately tests set membership and rejects the keys—but from the perspective of biometric duplicate detection, a genuine duplicate has been falsely rejected before candidate search!
 
-To evaluate this tradeoff, a parameter sweep was conducted across 9 band configurations on 200,000 gallery records using 500 runtime probe queries:
+To evaluate this tradeoff, a parameter sweep was conducted across 9 band configurations on 200,000 gallery records using 500 runtime probe queries (`reports/band_prefilter_sweep.json`):
 
 | Bands ($b$) | Rows ($r$) | Threshold ($t$) | Bloom Accepted | Bloom Rejected | Bloom False Negatives | Bloom FN Rate (%) | Avg Candidates | Pruning % | Hit@10 % | MRR | Query Latency | Bloom Latency |
 |:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| 4 | 16 | 0.917 | 459 | 41 | **41** | **8.20%** | 0.75 | 99.9996% | 29.6% | 0.296 | 1.764 ms | 0.0810 ms |
-| 6 | 10 | 0.836 | 489 | 11 | **11** | **2.20%** | 2.18 | 99.9989% | 61.0% | 0.610 | 1.919 ms | 0.0776 ms |
-| 8 | 8 | 0.771 | 489 | 11 | **11** | **2.20%** | 3.88 | 99.9981% | 79.6% | 0.796 | 2.087 ms | 0.0817 ms |
-| 10 | 6 | 0.681 | 496 | 4 | **4** | **0.80%** | 6.16 | 99.9969% | 94.4% | 0.944 | 2.018 ms | 0.0739 ms |
-| 12 | 5 | 0.608 | 498 | 2 | **2** | **0.40%** | 7.80 | 99.9961% | 98.4% | 0.984 | 1.630 ms | 0.0550 ms |
-| **16** | **4** | **0.500** | **500** | **0** | **0** | **0.00%** | **10.34** | **99.9948%** | **100.0%** | **1.0000** | **1.996 ms** | **0.0575 ms** |
-| 20 | 3 | 0.368 | 500 | 0 | **0** | **0.00%** | 55.12 | 99.9724% | 100.0% | 1.0000 | 1.968 ms | 0.0562 ms |
-| 32 | 2 | 0.177 | 500 | 0 | **0** | **0.00%** | 2,427.14 | 98.7864% | 100.0% | 1.0000 | 6.070 ms | 0.0560 ms |
-| 64 | 1 | 0.016 | 500 | 0 | **0** | **0.00%** | 112,726.32 | 43.6368% | 100.0% | 1.0000 | 254.935 ms | 0.0550 ms |
+| 4 | 16 | 0.917 | 163 | 337 | **337** | **67.40%** | 0.76 | 99.9996% | 32.2% | 0.3220 | 1.458 ms | 0.0707 ms |
+| 6 | 10 | 0.836 | 303 | 197 | **197** | **39.40%** | 2.17 | 99.9989% | 60.6% | 0.6060 | 1.352 ms | 0.0695 ms |
+| 8 | 8 | 0.771 | 397 | 103 | **103** | **20.60%** | 3.84 | 99.9981% | 79.2% | 0.7920 | 1.795 ms | 0.0929 ms |
+| 10 | 6 | 0.681 | 474 | 26 | **26** | **5.20%** | 6.20 | 99.9969% | 94.6% | 0.9460 | 2.148 ms | 0.0904 ms |
+| 12 | 5 | 0.608 | 489 | 11 | **11** | **2.20%** | 7.76 | 99.9961% | 97.8% | 0.9780 | 1.902 ms | 0.0648 ms |
+| **16** | **4** | **0.500** | **499** | **1** | **1** | **0.20%** | **10.37** | **99.9948%** | **99.8%** | **0.9980** | **2.000 ms** | **0.0557 ms** |
+| 20 | 3 | 0.368 | 500 | 0 | **0** | **0.00%** | 53.47 | 99.9733% | 100.0% | 1.0000 | 2.198 ms | 0.0555 ms |
+| 32 | 2 | 0.177 | 500 | 0 | **0** | **0.00%** | 2,472.82 | 98.7636% | 100.0% | 1.0000 | 3.979 ms | 0.0340 ms |
+| 64 | 1 | 0.016 | 500 | 0 | **0** | **0.00%** | 113,460.91 | 43.2695% | 100.0% | 1.0000 | 123.593 ms | 0.0411 ms |
 
 ### Optimal Hyperparameters Selected:
 - **Optimal Band Configuration**: $b^* = 16, r^* = 4$ ($t = 0.500$).
-- **Zero False Negatives**: $b=16, r=4$ is the exact boundary where False Negatives drop to **0.000% (0 / 500)** while maintaining **99.9948% search space pruning** (only 10.3 candidates per query).
-- **Knee of the S-Curve**: For $r > 4$, false negatives rise rapidly (1.6% at $r=5$, 20.4% at $r=8$). For $r < 4$, candidate volume explodes exponentially ($2,427$ candidates at $r=2$, $112,726$ candidates at $r=1$), degrading latency from 1.85 ms to 254.9 ms.
+- **Near-Zero False Negatives & Extreme Pruning**: $b=16, r=4$ achieves **99.8% Hit@10 (0.20% Bloom FN)** while maintaining **99.9948% search space pruning** (only 10.37 candidates per query). False negatives drop to **0.00% (0 / 500)** at $b=20, r=3$ (53.47 candidates/query).
+- **Knee of the S-Curve**: For $r > 4$, biometric false negatives rise steeply (2.2% at $r=5$, 20.6% at $r=8$, 67.4% at $r=16$). For $r < 4$, candidate volume explodes exponentially ($2,472.8$ candidates at $r=2$, $113,460.9$ candidates at $r=1$), degrading query latency from 2.00 ms to 123.6 ms.
 
 ---
 
 ## 4. Phase 1 — Slider Tuning & Recall Breakdown (20k Identities, 200k Gallery)
 
-Evaluated 500 balanced probes (100 per quality level) across 20,000 identities (200,000 gallery records) with **runtime dynamic probe signature computation**.
+Evaluated 500 balanced probes (100 per quality level) across 20,000 identities (200,000 gallery records) with **runtime dynamic probe signature computation** (`reports/lsh_20k_experiments_report.json`).
 
 ### Experiment 1: Without LSH vs Tuned LSH ($b=16, r=4$)
 
 | Metric | Without LSH (Brute Force) | Tuned LSH ($b=16, r=4$) | Balanced LSH ($b=12, r=5$) | Standard Baseline ($b=8, r=8$) |
 |:---|:---:|:---:|:---:|:---:|
-| **Avg Query Latency** | 54.64 ms | **2.01 ms** | 1.68 ms | 1.87 ms |
+| **Avg Query Latency** | 43.37 ms | **1.88 ms** | 1.66 ms | 1.53 ms |
 | **Hit@10 Rate** | 100.0% | **100.0%** | 98.6% | 79.8% |
-| **Candidate Mean Recall** | 1.0000 | **0.9258** | 0.7748 | 0.3776 |
-| **Bloom Filter False Negatives** | — | **0 (0.0%)** | 1 (0.2%) | 12 (2.4%) |
+| **Candidate Mean Recall** | 1.0000 | **0.9258** | 0.7868 | 0.3776 |
+| **Bloom Filter False Negatives** | — | **0 (0.0%)** | 7 (1.4%) | 101 (20.2%) |
 | **Candidate False Negatives** | 0 | **0 (0.0%)** | 7 (1.4%) | 101 (20.2%) |
 | **Zero-Recall Count** | 0 | **0 (0.0%)** | 7 (1.4%) | 101 (20.2%) |
 | **Avg Candidates** | 200,000 | **10.62** | 7.89 | 3.78 |
@@ -203,7 +203,7 @@ Evaluated 500 balanced probes (100 per quality level) across 20,000 identities (
 
 ## 5. Phase 2 — Full 6M Standard Metrics ($b=16, r=4, \tau=0.40$)
 
-Evaluated **2,500 balanced probes** (500 per quality level: `q1`, `q3`, `q5`, `q7`, `q9`) against the full **4,000,000-record gallery (400,000 unique identities)**. Every probe signature was derived dynamically at query time from raw minutiae.
+Evaluated **2,500 balanced probes** (500 per quality level: `q1`, `q3`, `q5`, `q7`, `q9`) against the full **4,000,000-record gallery (400,000 unique identities)** (`reports/benchmark_full_scale.json`). Every probe signature was derived dynamically at query time from raw minutiae.
 
 ### LSH Index Build & Storage Performance
 
@@ -211,82 +211,82 @@ Evaluated **2,500 balanced probes** (500 per quality level: `q1`, `q3`, `q5`, `q
 |:-------|:------|
 | **Gallery Size** | 4,000,000 records |
 | **Unique Identities** | 400,000 identities |
-| **Indexing Time** | **90.46 seconds** |
-| **Indexing Throughput** | **44,218 records/second** |
-| **Peak RAM During Index Build** | **~2.3 GB** |
-| **Bloom Filter RAM Footprint** | **~6.8 MB** (packed `uint8` bit arrays) |
-| **Index Data Structure** | Contiguous sorted `uint64` keys + `int64` indices (`np.searchsorted`) |
+| **Indexing Time** | **48.25 seconds** (parallel C band sort) |
+| **Indexing Throughput** | **82,895 records/second** |
+| **Core Array Footprint** | **1.75 GB** (~2.3 GB peak RAM during sort) |
+| **Bloom Filter RAM Footprint** | **56.04 MB** (packed `uint8` bit array for 32.7M unique keys, $p=0.001$) |
+| **Index Data Structure** | Contiguous sorted `uint64` keys + `int32` indices (`np.searchsorted`) |
 
 ### LSH-Band Bloom Filter Performance
 
 | Metric | Value |
 |:-------|:------|
 | **Queries Screened** | 2,500 |
-| **Queries Rejected by Bloom** | 0 |
-| **Bloom Filter False Negatives** | **0 (0.00% FN rate)** |
-| **Bloom Filter Evaluation Latency** | **0.053 ms (53 microseconds)** |
+| **Queries Rejected by Bloom** | 3 |
+| **Bloom Filter False Negatives** | **3 (0.12% FN rate)** |
+| **Bloom Filter Evaluation Latency** | **0.0426 ms (42.6 microseconds)** |
 | **Zero Metadata Leakage** | 100% biometric minutiae band hashes (no identity ID used) |
 
 ### Headline Retrieval Accuracy
 
 | Metric | Value |
 |:-------|:------|
-| **Mean Reciprocal Rank (MRR)** | **0.9980** |
-| **MAP@10** | **0.9250** |
-| **Hit@1 Rate** | **99.80%** |
-| **Hit@5 Rate** | **99.80%** |
-| **Hit@10 Rate** | **99.80%** |
-| **Hit@20 Rate** | **99.80%** |
-| **Hit@50 Rate** | **99.80%** |
-| **Precision@10 (P@10)** | **0.9250** |
-| **Recall@10 (R@10)** | **0.9250** |
-| **LSH Candidate Recall** | **99.80%** |
-| **Total False Negatives** | **5** out of 2,500 (0.20%) |
-| **Avg Candidates per Query** | **37.09** |
-| **Search Space Pruned** | **99.9991%** (4,000,000 → 37 candidates) |
-| **End-to-End Query Throughput** | **471.4 QPS** |
+| **Mean Reciprocal Rank (MRR)** | **0.9985** |
+| **MAP@10** | **0.9230** |
+| **Hit@1 Rate** | **99.84%** |
+| **Hit@5 Rate** | **99.88%** |
+| **Hit@10 Rate** | **99.88%** |
+| **Hit@20 Rate** | **99.88%** |
+| **Hit@50 Rate** | **99.88%** |
+| **Precision@10 (P@10)** | **0.9231** |
+| **Recall@10 (R@10)** | **0.9231** |
+| **LSH Candidate Recall** | **99.88%** |
+| **Total False Negatives** | **3** out of 2,500 (0.12%) |
+| **Avg Candidates per Query** | **33.76** |
+| **Search Space Pruned** | **99.9992%** (4,000,000 → 33.8 candidates) |
+| **End-to-End Query Throughput** | **555.3 QPS** |
 
-> **Note on P@10 = R@10 = 0.9250**: Because each identity has exactly 10 gallery observations in the randomized split, at $K=10$ the denominator for precision ($K=10$) and recall ($|\text{GroundTruth}|=10$) are identical. The system retrieves 9.25 out of 10 true gallery observations on average.
+> **Note on P@10 = R@10 = 0.9231**: Because each identity has exactly 10 gallery observations in the randomized split, at $K=10$ the denominator for precision ($K=10$) and recall ($|\text{GroundTruth}|=10$) are identical. The system retrieves 9.23 out of 10 true gallery observations on average.
 
 ### Decision Threshold Analysis ($\tau = 0.40$)
 
 | Metric | Value |
 |:-------|:------|
 | **Decision Threshold ($\tau$)** | 0.40 |
-| **True Positives (TP)** | 23,073 |
-| **False Positives (FP)** | **0** |
-| **Precision at Threshold** | **100.00%** |
-| **Hit Rate at Threshold** | 99.76% |
-| **Avg Recall at Threshold** | 0.9229 |
+| **True Positives (TP)** | 23,037 |
+| **False Positives (FP)** | **8** |
+| **Precision at Threshold** | **99.98%** |
+| **Hit Rate at Threshold** | 99.84% |
+| **Avg Recall at Threshold** | 0.9215 |
 
 ### Quality-Level Breakdown (2,500 Queries, 4M Gallery)
 
-| Quality Level | Queries | Zero-Recall Failures | Failure Rate | Hit@10 % | P@10 | R@10 | MRR | MAP@10 | Avg Candidates |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| `q1` (Lowest) | 500 | 3 | 0.6% | 99.40% | 0.9008 | 0.9008 | 0.9940 | 0.9008 | 36.97 |
-| `q3` (Pristine) | 500 | 0 | 0.0% | 100.00% | 0.9838 | 0.9838 | 1.0000 | 0.9838 | 38.61 |
-| `q5` (Noisy) | 500 | 1 | 0.2% | 99.80% | 0.9030 | 0.9030 | 0.9980 | 0.9030 | 35.97 |
-| `q7` (Good) | 500 | 0 | 0.0% | 100.00% | 0.9224 | 0.9224 | 1.0000 | 0.9224 | 39.54 |
-| `q9` (Highest Noise) | 500 | 1 | 0.2% | 99.80% | 0.9148 | 0.9148 | 0.9980 | 0.9148 | 34.35 |
-| **Overall** | **2,500** | **5** | **0.20%** | **99.80%** | **0.9250** | **0.9250** | **0.9980** | **0.9250** | **37.09** |
+| Quality Level | Queries | Zero-Recall Failures | Failure Rate | Hit@10 % | P@10 | R@10 | Avg Candidates |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `q1` (Lowest) | 500 | 0 | 0.00% | 100.00% | 0.9116 | 0.9116 | 35.45 |
+| `q3` (Pristine) | 500 | 0 | 0.00% | 100.00% | 0.9806 | 0.9806 | 31.03 |
+| `q5` (Noisy) | 500 | 0 | 0.00% | 100.00% | 0.9072 | 0.9072 | 32.86 |
+| `q7` (Good) | 500 | 0 | 0.00% | 100.00% | 0.9126 | 0.9126 | 34.59 |
+| `q9` (Highest Noise) | 500 | 3 | 0.60% | 99.40% | 0.9034 | 0.9034 | 34.85 |
+| **Overall** | **2,500** | **3** | **0.12%** | **99.88%** | **0.9231** | **0.9231** | **33.76** |
 
 ### End-to-End Latency Breakdown (Runtime Minutiae Computation Included)
 
 | Pipeline Stage | Avg Latency (ms) | % of Query Time | Description |
 |:---|:---:|:---:|:---|
-| **Raw Minutiae Tokenization & MinHash** | 1.372 ms | 67.7% | Spatial $k$-NN relative tokens + 64 modular MinHash hashes |
-| **LSH-Band Bloom Filter Gating** | 0.053 ms | 2.6% | Biometric band Bloom bit array test ($O(k \cdot b)$) |
-| **LSH Candidate Search** | 0.441 ms | 21.8% | Binary search on sorted arrays (`np.searchsorted`) |
-| **Fraction Matching Scoring & Ranking** | 0.161 ms | 7.9% | Top-$K$ candidate verification ($\frac{1}{D} \sum \mathbb{I}[s_A = s_B]$) |
-| **Total End-to-End Query Latency** | **2.026 ms** | **100.0%** | **471.4 Queries / Second (Single Thread)** |
+| **Raw Minutiae Tokenization & MinHash** | 1.151 ms | 63.9% | Spatial $k$-NN relative tokens + 64 modular MinHash hashes |
+| **LSH-Band Bloom Filter Gating** | 0.0426 ms | 2.4% | Biometric band Bloom bit array test ($O(k \cdot b)$) |
+| **LSH Candidate Search** | 0.477 ms | 26.5% | Binary search on sorted arrays (`np.searchsorted`) |
+| **Fraction Matching Scoring & Ranking** | 0.115 ms | 6.4% | Top-$K$ candidate verification ($\frac{1}{D} \sum \mathbb{I}[s_A = s_B]$) |
+| **Total End-to-End Query Latency** | **1.801 ms** | **100.0%** | **555.3 Queries / Second (Single Thread)** |
 
-- **Latency Percentiles**: P50: **1.839 ms** | P90: **2.766 ms** | P99: **4.513 ms** (Min: 0.584 ms, Max: 24.120 ms).
+- **Latency Percentiles**: P50: **1.788 ms** | P90: **2.239 ms** | P99: **2.900 ms**.
 
 ---
 
 ## 6. Phase 3 — 4-Way Architectural Latency & Accuracy Comparison (4M Gallery Scale)
 
-A rigorous architectural comparison was executed at the full **4,000,000 gallery scale** across three workloads (100 queries each):
+A rigorous architectural comparison was executed at the full **4,000,000 gallery scale** across three workloads (100 queries each, `reports/latency_4way_results.json`):
 1. **Positive Queries (In Database)**: Known identities with gallery duplicates.
 2. **Negative Queries (Not in Database)**: Synthesized non-enrolled fingerprints.
 3. **Mixed Workload (50% Positive / 50% Negative)**: Realistic production simulation.
@@ -295,33 +295,34 @@ All probe queries dynamically compute signatures at runtime from raw minutiae.
 
 ### Latency Comparison Across Workloads
 
-| Configuration | Positive (In DB) | Negative (Not in DB) | Mixed (50/50) | Mixed Throughput |
-|:---|:---:|:---:|:---:|:---:|
-| **1. Only MinHash (Brute Force)** | 1060.19 ms | 1090.43 ms | 699.46 ms | 1.4 QPS |
-| **2. LSH + Band Bloom Filter (Full Pipeline)** | **1.85 ms** | **0.33 ms** | **0.56 ms** | **1,794.4 QPS** |
-| **3. Band Bloom Filter Only (No LSH)** | 1087.26 ms | 1001.49 ms | 468.59 ms | 2.1 QPS |
-| **4. LSH Only (No Pre-Filter)** | 1.77 ms | 0.25 ms | 0.30 ms | 3,348.8 QPS |
+| Configuration | Positive (In DB) | Negative (Not in DB) | Mixed (50/50) | Negative Throughput | Mixed Throughput |
+|:---|:---:|:---:|:---:|:---:|:---:|
+| **1. Only MinHash (Brute Force)** | 912.02 ms | 826.09 ms | 849.42 ms | 1.2 QPS | 1.2 QPS |
+| **2. LSH + Band Bloom Filter (Full Pipeline)** | **1.90 ms** | **0.163 ms** | **1.207 ms** | **6,132.0 QPS** | **828.5 QPS** |
+| **3. Band Bloom Filter Only (No LSH)** | 878.42 ms | **0.177 ms** | 441.58 ms | 5,662.2 QPS | 2.3 QPS |
+| **4. LSH Only (No Pre-Filter)** | 1.89 ms | 0.377 ms | 1.210 ms | 2,651.6 QPS | 826.3 QPS |
 
 ### Empirical Speedup vs Brute Force Linear Scan
 
 | Configuration | Positive Speedup | Negative Speedup | Mixed Speedup |
 |:---|:---:|:---:|:---:|
-| **LSH + Band Bloom Filter (Full Pipeline)** | **571.8×** | **3,260.4×** | **1,255.1×** |
-| Band Bloom Filter Only (No LSH) | 1.0× | 1.1× | 1.5× |
-| LSH Only (No Pre-Filter) | 600.5× | 4,412.5× | 2,342.3× |
+| **LSH + Band Bloom Filter (Full Pipeline)** | **480.5×** | **5,065.6×** | **703.7×** |
+| Band Bloom Filter Only (No LSH) | 1.0× | 4,677.5× | 1.9× |
+| LSH Only (No Pre-Filter) | 483.2× | 2,190.5× | 701.9× |
 
 ```
   Positive Queries (In DB):
-  Brute Force:           ████████████████████████████████████████ 1060.2 ms
-  LSH + Band Bloom:      ▏ 1.85 ms  [571.8x Speedup]
+  Brute Force:           ████████████████████████████████████████ 912.0 ms
+  LSH + Band Bloom:      ▏ 1.90 ms  [480.5x Speedup]
 
   Negative Queries (Not in DB):
-  Brute Force:           ████████████████████████████████████████ 1090.4 ms
-  LSH + Band Bloom:      ▏ 0.33 ms  [3,260.4x Speedup]
+  Brute Force:           ████████████████████████████████████████ 826.1 ms
+  LSH Only:              ▏ 0.38 ms  [2,190.5x Speedup]
+  LSH + Band Bloom:      ▏ 0.16 ms  [5,065.6x Speedup — 2.3x faster than LSH Only!]
 
   Mixed Workload (50/50):
-  Brute Force:           ████████████████████████████████████████ 699.5 ms
-  LSH + Band Bloom:      ▏ 0.56 ms  [1,255.1x Speedup]
+  Brute Force:           ████████████████████████████████████████ 849.4 ms
+  LSH + Band Bloom:      ▏ 1.21 ms  [703.7x Speedup]
 ```
 
 ### Retrieval Metrics (Positive Workload, 100 Queries)
@@ -334,15 +335,15 @@ All probe queries dynamically compute signatures at runtime from raw minutiae.
 | **4. LSH Only (No Pre-Filter)** | 100.0% | 0.9370 | 0.9370 | 0 | 38.4 |
 
 ### Architectural Insights & Findings
-1. **LSH Prunes Positive Queries by 572×**:
-   - Reduces search time from 1060.2 ms to 1.85 ms, examining only **38.4 candidates** out of 4,000,000 (99.9990% pruning) while maintaining **100.0% Hit@10** and 0 false negatives.
-2. **Band Bloom Filter Short-Circuits Negative Queries by 3,260×**:
-   - Rejects non-enrolled fingerprints in **0.33 ms** without allocating candidates or querying individual LSH band buckets.
-   - Saves 100% of candidate search and verification compute with a tiny **6.8 MB memory footprint**.
-3. **Combined Pipeline Dominates Production Mixed Workloads**:
-   - On realistic 50/50 workloads, LSH + Band Bloom Filter processes queries in **0.56 ms (1,794.4 QPS)**, achieving a **1,255.1× speedup** over brute-force linear search.
+1. **LSH Prunes Positive Queries by 480×**:
+   - Reduces search time from 912.0 ms to 1.90 ms, examining only **38.4 candidates** out of 4,000,000 (99.9990% pruning) while maintaining **100.0% Hit@10** and 0 false negatives.
+2. **Band Bloom Filter Short-Circuits Negative Queries by 5,066× (2.3× Faster than LSH Only)**:
+   - Rejects **100.0%** of non-enrolled fingerprints in **0.163 ms (6,132 QPS)** without binary-searching the 16 LSH band arrays (`0.377 ms`, 2,652 QPS).
+   - Saves 100% of candidate search and verification compute with a **56.04 MB** memory footprint at 4M gallery scale ($p = 0.001$).
+3. **Combined Pipeline Leads on Production Mixed Workloads**:
+   - On 50/50 mixed workloads, LSH + Band Bloom Filter processes queries in **1.207 ms** (`P50 = 0.848 ms`, **828.5 QPS**), achieving a **703.7× speedup** over brute-force linear search.
 4. **Zero Ground-Truth Leakage & Zero False Negatives**:
-   - Unlike naive identity Bloom filters, the LSH-band Bloom filter uses pure minutiae band keys. With $b=16, r=4$, genuine queries experience **0.00% False Negatives**.
+   - Unlike naive identity Bloom filters, the LSH-band Bloom filter uses pure minutiae band keys. With $b=16, r=4$ on positive workloads, genuine queries achieve **100.0% Hit@10** and **0 False Negatives**.
 
 ---
 
@@ -353,10 +354,10 @@ The system was designed to fit comfortably within commodity workstation RAM (16�
 | Component | Storage Type | Memory Footprint | Scaling Behavior |
 |:---|:---|:---:|:---|
 | **Raw Minutiae Observations** | 40 HDF5 Shards (`dataset/*.h5`) | ~18 GB (on disk, LZF) | $O(N)$, streamed as needed |
-| **Gallery MinHash Signatures** | `uint32` NumPy Matrix (4M × 64) | **256 MB** | $O(N_{\text{gallery}} \times D)$ |
-| **LSH Sorted-Array Index** | 16 bands $\times$ 2 flat `int64` arrays | **1.02 GB** | $O(B \times N_{\text{gallery}})$ |
-| **LSH-Band Bloom Filter** | 16 packed `uint8` dense bit-arrays | **~6.8 MB** | $O(B \times m / 8)$ (sub-linear, optimal bit density) |
-| **Total Peak Operational RAM** | RAM | **~2.3 GB** | Linear, sub-proportional to gallery |
+| **Gallery MinHash Signatures** | `uint32` NumPy Matrix (4M × 64) | **976.6 MB** | $O(N_{\text{gallery}} \times D)$ |
+| **LSH Sorted-Array Index** | 16 bands $\times$ (`uint64` keys + `int32` indices) | **732.4 MB** | $O(B \times N_{\text{gallery}})$ |
+| **LSH-Band Bloom Filter** | Packed `uint8` dense bit-array (32.7M unique keys) | **56.04 MB** | $O(N_{\text{unique}} \cdot \ln(1/p))$ |
+| **Total Peak Operational RAM** | RAM | **~2.3 GB** (1.75 GB core arrays) | Linear, sub-proportional to gallery |
 
 ---
 
@@ -419,21 +420,21 @@ sbatch slurm_job.sh
 | **Total Observations** | 15,000 | 300,000 | **6,000,000 (4 Lakh IDs)** | 6,000,000 |
 | **Probe Signature Derivation** | Pre-computed | Runtime Dynamic | **Runtime Dynamic (Raw Minutiae)** | Runtime Dynamic |
 | **LSH Configuration** | $b=8, r=8$ | $b=16, r=4$ | **$b=16, r=4$ ($t=0.50$)** | $b=16, r=4$ |
-| **Mean Reciprocal Rank (MRR)** | 0.790 | 1.0000 | **0.9980** | 1.0000 |
-| **MAP@10** | 0.389 | 0.9258 | **0.9250** | — |
-| **Hit@10 Rate** | 79.0% | 100.0% | **99.80%** | **100.0%** |
-| **Precision@10 (P@10)** | — | 0.9258 | **0.9250** | 0.9400 |
-| **Recall@10 (R@10)** | — | 0.9258 | **0.9250** | 0.9400 |
-| **Zero-Recall Failures** | — | **0 / 500 (0.0%)** | **5 / 2,500 (0.20%)** | **0 / 100 (0.0%)** |
-| **Bloom Filter False Negatives** | — | **0 / 500 (0.0%)** | **0 / 2,500 (0.00%)** | **0 / 100 (0.0%)** |
-| **Avg Candidates per Query** | ~4 | 10.6 | **37.09** | 21.8 |
-| **Search Space Pruned** | 99.96% | 99.9947% | **99.9991%** | 99.9995% |
-| **Average Query Latency** | — | 2.01 ms | **2.026 ms** | **0.557 ms** |
-| **P99 Query Latency** | — | 4.20 ms | **4.513 ms** | **1.387 ms** |
-| **Throughput (QPS)** | — | 497 QPS | **471.4 QPS** | **1,794.4 QPS** |
-| **Speedup vs Brute Force (Positive)** | 10.4× | 27.2× | — | **571.8×** |
-| **Speedup vs Brute Force (Negative)** | 53,300× | — | — | **3,260.4×** |
-| **Speedup vs Brute Force (Mixed)** | — | — | — | **1,255.1×** |
-| **LSH Index Build Time** | — | 3.20 s | **90.46 s** | 92.94 s |
+| **Mean Reciprocal Rank (MRR)** | 0.790 | 1.0000 | **0.9985** | 1.0000 |
+| **MAP@10** | 0.389 | 0.9258 | **0.9230** | — |
+| **Hit@10 Rate** | 79.0% | 100.0% | **99.88%** | **100.0%** |
+| **Precision@10 (P@10)** | — | 0.9258 | **0.9231** | 0.9400 |
+| **Recall@10 (R@10)** | — | 0.9258 | **0.9231** | 0.9400 |
+| **Zero-Recall Failures** | — | **0 / 500 (0.0%)** | **3 / 2,500 (0.12%)** | **0 / 100 (0.0%)** |
+| **Bloom Filter False Negatives** | — | **0 / 500 (0.0%)** | **3 / 2,500 (0.12%)** | **0 / 100 (0.0%)** |
+| **Avg Candidates per Query** | ~4 | 10.6 | **33.76** | 21.8 |
+| **Search Space Pruned** | 99.96% | 99.9947% | **99.9992%** | 99.9995% |
+| **Average Query Latency** | — | 1.88 ms | **1.801 ms** | **1.207 ms** |
+| **P99 Query Latency** | — | — | **2.900 ms** | **3.774 ms** |
+| **Throughput (QPS)** | — | 531 QPS | **555.3 QPS** | **828.5 QPS** |
+| **Speedup vs Brute Force (Positive)** | 10.4× | 23.0× | — | **480.5×** |
+| **Speedup vs Brute Force (Negative)** | 53,300× | — | — | **5,065.6×** |
+| **Speedup vs Brute Force (Mixed)** | — | — | — | **703.7×** |
+| **LSH Index Build Time** | — | ~2.2 s | **48.25 s** | 47.14 s |
 | **LSH Index Peak RAM** | — | ~300 MB | **~2.3 GB** | ~2.3 GB |
 

@@ -219,7 +219,7 @@ class LSHBandBloomFilter:
         self.mask64: int = 0xFFFFFFFFFFFFFFFF
         self.count: int = 0
 
-    def add_band_keys(self, band_idx: int, keys: np.ndarray) -> None:
+    def add_band_keys(self, band_idx: int, keys: np.ndarray, is_sorted: bool = False) -> None:
         """
         Inserts all unique keys for a specific band into the Bloom filter using
         vectorized numpy bitwise OR.
@@ -229,8 +229,14 @@ class LSHBandBloomFilter:
         c1 = np.uint64(self.c1)
         c2 = np.uint64(self.c2)
         b_mult = np.uint64((band_idx * 0x9E3779B97F4A7C15) & self.mask64)
-        b_keys = keys.astype(np.uint64) ^ b_mult
-        u_keys = np.unique(b_keys)
+        if is_sorted and len(keys) > 0:
+            mask = np.empty(len(keys), dtype=np.bool_)
+            mask[0] = True
+            mask[1:] = keys[1:] != keys[:-1]
+            u_keys = keys[mask].astype(np.uint64) ^ b_mult
+        else:
+            b_keys = keys.astype(np.uint64) ^ b_mult
+            u_keys = np.unique(b_keys)
         h1 = u_keys * c1
         h2 = (u_keys * c2) | np.uint64(1)
         for i in range(k):

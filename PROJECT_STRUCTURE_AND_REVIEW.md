@@ -226,10 +226,10 @@ The system is constructed as a decoupled, multi-tiered pipeline:
    ```python
    self._bit_array = np.zeros((self.m + 7) // 8, dtype=np.uint8)
    ```
-   For $n = 280{,}000{,}000$ unique band keys at target false positive rate $p = 0.001$, optimal sizing yields:
-   $$m = \left\lceil -\frac{n \ln p}{(\ln 2)^2} \right\rceil \approx 4{,}025{,}515{,}548 \text{ bits} \implies \mathbf{2.01\,\text{GB}}$$
+   For worst-case $n = 1{,}120{,}000{,}000$ band keys ($70\text{M} \times 16$ bands) at target false positive rate $p = 0.001$, optimal sizing yields:
+   $$m = \left\lceil -\frac{n \ln p}{(\ln 2)^2} \right\rceil \approx 1.61 \times 10^{10} \text{ bits} \implies \mathbf{\le 2.01\,\text{GB}}$$
    $$k = \left\lceil \frac{m}{n} \ln 2 \right\rceil = 10 \text{ hash functions}$$
-   At 4M gallery scale, the filter occupies just **6.8 MB**.
+   Because [ScaledLSHIndex.index_signatures](file:///c:/Users/hrish/Projects/research_projects/duplicate_detection/src/lsh_scale/lsh_index_6m.py#L79) sizes the filter to the **exact** number of unique `(band, key)` pairs per gallery (~32.7M at 4M scale), the 4M gallery Bloom filter occupies **56.04 MB** ($p = 0.001$, 50.0% bit density).
 3. **Kirsch-Mitzenmacher 64-Bit Integer Double-Hashing**:
    Executing 10 independent cryptographic hashing algorithms (e.g. SHA-256 or MD5) per query band would introduce severe CPU overhead. The engine uses Kirsch-Mitzenmacher double-hashing using 64-bit integer linear congruential permutations:
    $$h_1 = (\text{key} \times c_1) \pmod{2^{64}}, \quad h_2 = ((\text{key} \times c_2) \pmod{2^{64}}) \mid 1$$
@@ -363,7 +363,7 @@ To eliminate ad-hoc benchmarking and ensure reproducibility, all evaluation proc
     - **Positive**: Probes with true duplicates enrolled in gallery.
     - **Negative**: Random un-indexed biometric signatures (simulating non-enrolled impostors).
     - **Mixed**: 50% positive / 50% negative queries.
-  - Reports speedup factors relative to brute force (demonstrating up to **14×–3,200× speedups** on negative queries via Bloom filter short-circuiting).
+  - Reports speedup factors relative to brute force (demonstrating **5,065.6× speedup** on negative queries at 4M gallery scale via Bloom filter short-circuiting).
 
 ---
 
